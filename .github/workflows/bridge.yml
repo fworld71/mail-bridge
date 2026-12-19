@@ -1,0 +1,47 @@
+name: mail-bridge
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      backfill_days:
+        description: "첫 실행 때 며칠 전 메일부터 옮길지 (0이면 지금부터 오는 메일만)"
+        default: "0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mail-bridge
+  cancel-in-progress: false
+
+jobs:
+  bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Move new mail
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          NAVER_USER: ${{ secrets.NAVER_USER }}
+          NAVER_APP_PASSWORD: ${{ secrets.NAVER_APP_PASSWORD }}
+          DAUM_USER: ${{ secrets.DAUM_USER }}
+          DAUM_APP_PASSWORD: ${{ secrets.DAUM_APP_PASSWORD }}
+          BACKFILL_DAYS: ${{ github.event.inputs.backfill_days || '0' }}
+        run: python3 bridge.py
+
+      - name: Save state
+        if: always()
+        run: |
+          if [ -n "$(git status --porcelain state.json)" ]; then
+            git config user.name "mail-bridge"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add state.json
+            git commit -m "update state"
+            git pull --rebase -X ours || true
+            git push
+          fi
