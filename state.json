@@ -1,1 +1,10 @@
-{}
+{
+  "daum": {
+    "last_uid": 23509,
+    "uidvalidity": 3375101052
+  },
+  "naver": {
+    "last_uid": 22377,
+    "uidvalidity": 0
+  }
+}
