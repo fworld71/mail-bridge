@@ -12,6 +12,12 @@ import json
 import os
 import re
 import sys
+import time
+
+# 일시적인 접속 문제(시간 초과 · 연결 끊김). 한 번 더 해 보고, 그래도 안 되면 경고만 남긴다.
+# 로그인 거부(imaplib.IMAP4.error)는 여기 들지 않으므로 그대로 실패로 알린다.
+TRANSIENT = (TimeoutError, ConnectionError, OSError, imaplib.IMAP4.abort)
+RETRY_WAIT = 30  # 초
 
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.json")
 MAX_PER_RUN = 50  # 한 번에 너무 많이 옮기지 않게
@@ -39,6 +45,16 @@ def save_state(state):
 
 
 def login(host, user, password):
+    """접속이 시간 초과 등으로 끊기면 RETRY_WAIT 초 뒤 한 번 더 시도한다."""
+    try:
+        return _login_once(host, user, password)
+    except TRANSIENT as e:
+        print("[%s] 접속 재시도: %s" % (host, type(e).__name__))
+        time.sleep(RETRY_WAIT)
+        return _login_once(host, user, password)
+
+
+def _login_once(host, user, password):
     conn = imaplib.IMAP4_SSL(host, 993, timeout=60)
     try:
         conn.login(user, password)
@@ -179,8 +195,12 @@ def main():
     gmail_pass = os.environ["GMAIL_APP_PASSWORD"].replace(" ", "").strip()
 
     state = load_state()
-    gmail = imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=60)
-    gmail.login(gmail_user, gmail_pass)
+    try:
+        gmail = login("imap.gmail.com", gmail_user, gmail_pass)
+    except TRANSIENT as e:
+        # 재시도까지 안 되면 이번 회차만 건너뛴다(다음 회차가 이어서 옮김).
+        print("::warning::[gmail] 접속 안 됨, 이번 회차 건너뜀: %s" % type(e).__name__)
+        return
     for label in {s["label"] for s in SOURCES}:
         try:
             gmail.create(label)  # 이미 있으면 오류가 나도 괜찮음
@@ -192,6 +212,9 @@ def main():
     for src in SOURCES:
         try:
             sync_source(src, state, gmail, all_mail, backfill_days)
+        except TRANSIENT as e:
+            # 일시적 접속 문제: 실패로 치지 않는다. 옮긴 만큼은 state 에 저장돼 있어 다음 회차가 이어서 옮김.
+            print("::warning::[%s] 접속 문제로 이번 회차 건너뜀: %s" % (src["key"], type(e).__name__))
         except Exception as e:  # 한 계정이 실패해도 다른 계정은 계속
             # 공개 로그라 오류 종류만 남김
             print("[%s] 실패: %s %s" % (src["key"], type(e).__name__, str(e)[:150]))
